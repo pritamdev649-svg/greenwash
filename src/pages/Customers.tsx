@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
-import { customerService } from '@backend/services/customerService';
+import { customerService, getFullMobile } from '@backend/services/customerService';
 import { branchService } from '@backend/services/branchService';
 import { orderService } from '@backend/services/orderService';
 import { notificationService } from '@backend/services/notificationService';
@@ -27,6 +27,7 @@ import { PrintReceipt } from '../components/PrintReceipt';
 import type { PrintReceiptProps } from '../components/PrintReceipt';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useAuth } from '../contexts/AuthContext';
+import { useCustomerByMobile } from '../lib/useCustomerByMobile';
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -133,6 +134,11 @@ const Customers: React.FC = () => {
   // Form
   const [formData, setFormData] = useState({ name: '', mobile: '', email: '', address: '', branch_id: '' });
 
+  // In the add form, a complete number of an existing customer (of any shop) fills in their details
+  const mobileLookup = useCustomerByMobile(isAddModalOpen ? formData.mobile : '');
+  const existingCustomer = mobileLookup.customer;
+  const isOwnCustomer = !vendorId || customers.some(c => c.id === existingCustomer?.id);
+
   const fetchData = async () => {
     try {
       setLoading(true);
@@ -170,6 +176,8 @@ const Customers: React.FC = () => {
     fetchData();
     const params = new URLSearchParams(location.search);
     if (params.get('add') === 'true') {
+      const mobile = getFullMobile(params.get('mobile') || '');
+      if (mobile) setFormData(prev => ({ ...prev, mobile }));
       setIsAddModalOpen(true);
     }
   }, [location.search, vendorId]);
@@ -183,6 +191,10 @@ const Customers: React.FC = () => {
   const handleAddCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (loading) return;
+    if (existingCustomer) {
+      navigate(`/orders?openEntry=true&mobile=${mobileLookup.mobile}`);
+      return;
+    }
     try {
       setLoading(true);
       await customerService.addCustomer({ ...formData, vendor_id: vendorId });
@@ -193,7 +205,8 @@ const Customers: React.FC = () => {
       const params = new URLSearchParams(location.search);
       const returnTo = params.get('returnTo');
       if (returnTo) {
-        navigate(returnTo);
+        // Take the new customer straight to the bill
+        navigate(`${returnTo}${returnTo.includes('?') ? '&' : '?'}mobile=${formData.mobile}`);
       }
     } catch (err: any) {
       alert(err.message || "Failed to add customer");
@@ -529,11 +542,20 @@ const Customers: React.FC = () => {
               <form onSubmit={handleAddCustomer} className="grid grid-cols-2 gap-5">
                 <div className="col-span-2 space-y-1.5">
                   <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest ml-1">Full Name</label>
-                  <input required className="input h-11 bg-slate-50 focus:bg-white" placeholder="John Doe" value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} />
+                  <input required className="input h-11 bg-slate-50 focus:bg-white" placeholder="John Doe" readOnly={!!existingCustomer} value={existingCustomer ? existingCustomer.name || '' : formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} />
                 </div>
                 <div className="space-y-1.5">
                   <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest ml-1">Mobile Number</label>
-                  <input required className="input h-11 bg-slate-50 focus:bg-white" placeholder="0000000000" value={formData.mobile} onChange={(e) => setFormData({ ...formData, mobile: e.target.value.replace(/\D/g, '').slice(0, 10) })} />
+                  <input required minLength={10} className="input h-11 bg-slate-50 focus:bg-white" placeholder="0000000000" value={formData.mobile} onChange={(e) => setFormData({ ...formData, mobile: getFullMobile(e.target.value) || e.target.value.replace(/\D/g, '').slice(0, 10) })} />
+                  {mobileLookup.mobile && (
+                    <p className={cn("text-[11px] font-bold ml-1", existingCustomer ? "text-amber-600" : mobileLookup.isNew ? "text-emerald-600" : "text-slate-400")}>
+                      {mobileLookup.isSearching ? 'Checking number...'
+                        : mobileLookup.failed ? 'Could not check this number'
+                        : !existingCustomer ? 'New customer'
+                        : isOwnCustomer ? 'Already your customer'
+                        : `${existingCustomer.branch?.name ? `Customer of ${existingCustomer.branch.name}` : 'Existing customer'} - first time at this shop`}
+                    </p>
+                  )}
                 </div>
                 <div className="space-y-1.5">
                   <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest ml-1">Branch Assignment</label>
@@ -544,7 +566,7 @@ const Customers: React.FC = () => {
                       value={vendorBranch.name} 
                     />
                   ) : (
-                    <select required className="input h-11 bg-slate-50 focus:bg-white cursor-pointer" value={formData.branch_id} onChange={(e) => setFormData({ ...formData, branch_id: e.target.value })}>
+                    <select required={!existingCustomer} disabled={!!existingCustomer} className="input h-11 bg-slate-50 focus:bg-white cursor-pointer" value={existingCustomer ? existingCustomer.branch_id || '' : formData.branch_id} onChange={(e) => setFormData({ ...formData, branch_id: e.target.value })}>
                       <option value="">Select branch</option>
                       {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
                     </select>
@@ -552,11 +574,11 @@ const Customers: React.FC = () => {
                 </div>
                 <div className="col-span-2 space-y-1.5">
                   <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest ml-1">Service Address</label>
-                  <textarea className="input min-h-[80px] py-3 resize-none bg-slate-50 focus:bg-white" placeholder="Apt, Street, Landmark..." value={formData.address} onChange={(e) => setFormData({ ...formData, address: e.target.value })} />
+                  <textarea className="input min-h-[80px] py-3 resize-none bg-slate-50 focus:bg-white" placeholder="Apt, Street, Landmark..." readOnly={!!existingCustomer} value={existingCustomer ? existingCustomer.address || '' : formData.address} onChange={(e) => setFormData({ ...formData, address: e.target.value })} />
                 </div>
                 <div className="col-span-2 pt-2 flex gap-3">
                   <button type="button" onClick={() => setIsAddModalOpen(false)} className="flex-1 h-12 rounded-xl text-sm font-bold text-slate-500 hover:bg-slate-50 transition-colors">Dismiss</button>
-                  <button type="submit" className="flex-[2] btn-primary h-12 rounded-xl text-sm font-bold shadow-lg shadow-primary-600/20 active:scale-95 transition-all">Submit Entry</button>
+                  <button type="submit" className="flex-[2] btn-primary h-12 rounded-xl text-sm font-bold shadow-lg shadow-primary-600/20 active:scale-95 transition-all">{existingCustomer ? 'Start Bill' : 'Submit Entry'}</button>
                 </div>
               </form>
             </div>

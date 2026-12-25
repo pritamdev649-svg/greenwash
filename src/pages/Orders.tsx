@@ -40,6 +40,7 @@ export default function Orders() {
   const [orders, setOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [entryMobile, setEntryMobile] = useState(''); // Customer to select when the entry form opens
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [printingOrderData, setPrintingOrderData] = useState<PrintReceiptProps['orderData'] | null>(null);
@@ -158,6 +159,7 @@ export default function Orders() {
     fetchData();
     const params = new URLSearchParams(location.search);
     if (params.get('openEntry') === 'true') {
+      setEntryMobile(params.get('mobile') || '');
       setIsModalOpen(true);
       // Clean up URL without triggering navigation
       window.history.replaceState({}, '', window.location.pathname);
@@ -187,6 +189,7 @@ export default function Orders() {
   const handleOrderSuccess = () => {
     setIsModalOpen(false);
     setEditingOrderId(null);
+    setEntryMobile('');
     // Defer fetching data to allow the modal to close instantly and smoothly
     setTimeout(() => {
       fetchData();
@@ -708,11 +711,14 @@ export default function Orders() {
           onClose={() => {
             setIsModalOpen(false);
             setEditingOrderId(null);
+            setEntryMobile('');
           }}
           editOrderId={editingOrderId || undefined}
+          initialMobile={editingOrderId ? undefined : entryMobile}
           onSuccess={handleOrderSuccess}
           onPrintSuccess={(orderId: string) => {
             setIsModalOpen(false);
+            setEntryMobile('');
             fetchData();
             handlePrintOrder(orderId);
           }}

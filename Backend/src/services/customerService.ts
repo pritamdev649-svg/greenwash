@@ -6,6 +6,18 @@ export const normalizePhone = (phone: string): string => {
   return digits.length >= 10 ? digits.slice(-10) : digits;
 };
 
+/**
+ * The 10-digit mobile number in the text, or '' until a complete one has been typed.
+ */
+export const getFullMobile = (text: string): string => {
+  if (!/^[+\d\s()-]+$/.test(text)) return '';
+  const digits = text.replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
+  if (digits.length === 11 && digits.startsWith('0')) return digits.slice(1);
+  // "+91 98765432" also has 10 digits, but isn't complete yet
+  return digits.length === 10 && !text.trim().startsWith('+') ? digits : '';
+};
+
 export const customerService = {
   /**
    * Fetch customers. Pass vendorId to scope to a specific vendor.
@@ -54,6 +66,29 @@ export const customerService = {
       console.error('customerService.getAllCustomers error:', err);
       throw err;
     }
+  },
+
+  /**
+   * Find a customer of any shop by complete mobile number. Returns null if there is none.
+   */
+  async findCustomerByMobile(mobile: string) {
+    const cleanMobile = getFullMobile(mobile);
+    if (!cleanMobile) return null;
+
+    // Some old records have 91 or 0 in front of the number
+    const { data, error } = await supabase
+      .from('customers')
+      .select('*, branch:branches(name)')
+      .ilike('mobile', `%${cleanMobile}`);
+    if (error) throw error;
+
+    const customer = (data || []).find((c: any) => c.mobile === cleanMobile) || data?.[0];
+    if (!customer) return null;
+    return {
+      ...customer,
+      wallet_balance: Number(customer.wallet_balance ?? customer.coins ?? 0),
+      coins: Number(customer.coins ?? 0),
+    };
   },
 
   /**

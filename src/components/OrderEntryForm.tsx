@@ -17,6 +17,7 @@ import { vendorService } from '@backend/services/vendorService';
 import { notificationService } from '@backend/services/notificationService';
 import { PrintReceipt } from './PrintReceipt';
 import { receiptService } from '../lib/receiptService';
+import { useCustomerByMobile } from '../lib/useCustomerByMobile';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useAuth } from '../contexts/AuthContext';
 
@@ -60,13 +61,16 @@ interface OrderEntryFormProps {
   onSuccess: () => void;
   onPrintSuccess?: (orderId: string) => void;
   editOrderId?: string;
+  /** Complete mobile number of a customer to select on opening */
+  initialMobile?: string;
 }
 
-export const OrderEntryForm: React.FC<OrderEntryFormProps> = ({ onClose, onSuccess, onPrintSuccess, editOrderId }) => {
+export const OrderEntryForm: React.FC<OrderEntryFormProps> = ({ onClose, onSuccess, onPrintSuccess, editOrderId, initialMobile }) => {
   const navigate = useNavigate();
   const { t } = useLanguage();
-  const { vendorId } = useAuth();
+  const { vendorId, role } = useAuth();
   const [customers, setCustomers] = useState<any[]>([]);
+  const [customersLoaded, setCustomersLoaded] = useState(false);
   const [clothTypes, setClothTypes] = useState<any[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
   const [vendorPayment, setVendorPayment] = useState<any>(null);
@@ -83,7 +87,7 @@ export const OrderEntryForm: React.FC<OrderEntryFormProps> = ({ onClose, onSucce
   // Form State
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
   const [selectedCustomer, setSelectedCustomer] = useState<any>(null);
-  const [customerSearch, setCustomerSearch] = useState('');
+  const [customerSearch, setCustomerSearch] = useState(initialMobile || '');
   const [isCustomerDropdownOpen, setIsCustomerDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
@@ -117,6 +121,23 @@ export const OrderEntryForm: React.FC<OrderEntryFormProps> = ({ onClose, onSucce
     setCustomerSearch(c.name);
     setIsCustomerDropdownOpen(false);
   };
+
+  // Other shops' customers are never suggested: a complete mobile number fills them in
+  const mobileLookup = useCustomerByMobile(customerSearch);
+  useEffect(() => {
+    if (mobileLookup.customer && !selectedCustomerId) {
+      handleSelectCustomer(mobileLookup.customer);
+    }
+  }, [mobileLookup.customer, selectedCustomerId]);
+
+  const isFirstVisitHere = !!vendorId && customersLoaded && !currentEditOrderId &&
+    !!selectedCustomerId && !customers.some(c => c.id === selectedCustomerId);
+
+  const goToAddCustomer = () => {
+    const mobileParam = mobileLookup.mobile ? `&mobile=${mobileLookup.mobile}` : '';
+    navigate(`/customers?add=true${mobileParam}&returnTo=${encodeURIComponent('/orders?openEntry=true')}`);
+  };
+
   const [orderDate, setOrderDate] = useState(new Date().toISOString().split('T')[0]);
   const [dueDate, setDueDate] = useState(new Date(Date.now() + 86400000 * 3).toISOString().split('T')[0]);
   const [orderNo, setOrderNo] = useState(() => Math.floor(1000 + Math.random() * 9000).toString());
@@ -208,11 +229,13 @@ export const OrderEntryForm: React.FC<OrderEntryFormProps> = ({ onClose, onSucce
       try {
         console.log("Fetching data for Order Entry...");
 
-        // Fetch customers
+        // Fetch this shop's customers (admins get everyone)
         try {
-          const cData = await customerService.getAllCustomers(true, null); // Load all customers globally
+          // A vendor whose shop isn't known yet must not get every shop's customers
+          const cData = role === 'vendor' && !vendorId ? [] : await customerService.getAllCustomers(true, vendorId);
           console.log("Customers loaded:", cData?.length || 0);
           setCustomers(cData || []);
+          setCustomersLoaded(true);
         } catch (cErr) {
           console.error("Error loading customers:", cErr);
         }
@@ -267,7 +290,7 @@ export const OrderEntryForm: React.FC<OrderEntryFormProps> = ({ onClose, onSucce
       }
     };
     fetchData();
-  }, [vendorId, editOrderId]);
+  }, [vendorId, role, editOrderId]);
 
   // Weekly Off Day Helper
   const getValidDueDate = (baseDateStr: string, vId: string): string => {
@@ -691,7 +714,7 @@ export const OrderEntryForm: React.FC<OrderEntryFormProps> = ({ onClose, onSucce
                     <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{t('assign_party')}</label>
                     <button
                       type="button"
-                      onClick={() => navigate('/customers?add=true&returnTo=/orders?openEntry=true')}
+                      onClick={goToAddCustomer}
                       className="text-[10px] font-bold text-primary-600 hover:text-primary-700 uppercase tracking-widest flex items-center gap-1 active:scale-95 transition-all"
                     >
                       <Plus size={10} strokeWidth={3} /> {t('add_customer')}
@@ -754,8 +777,27 @@ export const OrderEntryForm: React.FC<OrderEntryFormProps> = ({ onClose, onSucce
                             </div>
                           ))
                         ) : (
-                          <div className="p-5 text-center">
-                            <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">No matching party found</p>
+                          <div className="p-5 text-center space-y-2">
+                            <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">
+                              {mobileLookup.isSearching ? 'Searching...'
+                                : mobileLookup.failed ? 'Could not check this number. Please try again.'
+                                : mobileLookup.isNew ? 'New customer'
+                                : 'No matching party found'}
+                            </p>
+                            {mobileLookup.isNew && (
+                              <button
+                                type="button"
+                                onClick={goToAddCustomer}
+                                className="text-[10px] font-black text-primary-600 bg-primary-50 hover:bg-primary-100 px-3 py-1.5 rounded-lg uppercase tracking-wider transition-colors"
+                              >
+                                + Add {mobileLookup.mobile}
+                              </button>
+                            )}
+                            {!mobileLookup.mobile && vendorId && (
+                              <p className="text-[10px] font-bold text-slate-400 normal-case">
+                                Customer of another shop? Enter the full 10-digit mobile number.
+                              </p>
+                            )}
                           </div>
                         )}
                       </div>
@@ -774,6 +816,11 @@ export const OrderEntryForm: React.FC<OrderEntryFormProps> = ({ onClose, onSucce
                     <div className="w-full h-11 px-5 bg-slate-100/50 border border-slate-100 rounded-xl flex items-center text-xs font-bold text-slate-500 uppercase">
                       {selectedCustomer?.branch?.name || 'No Branch'}
                     </div>
+                    {isFirstVisitHere && (
+                      <p className="mt-1.5 ml-1 text-[10px] font-black text-amber-600 uppercase tracking-wider">
+                        {selectedCustomer?.branch?.name ? `Customer of ${selectedCustomer.branch.name}` : 'Existing customer'} - first time at this shop
+                      </p>
+                    )}
                   </div>
                 )}
               </div>
